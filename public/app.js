@@ -102,6 +102,11 @@
   function escAttr(s){ return (s===undefined||s===null) ? '' : String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
   // ---------- markdown-lite renderer ----------
+  const quoteAttr = s => String(s).replace(/"/g,'&quot;');
+  function safeUrl(u){
+    const url = String(u).trim();
+    return /^(https?:\/\/|\/(?!\/)|#)/i.test(url) ? quoteAttr(url) : null;
+  }
   let codeBlockCounter = 0;
   function mdToHtml(src){
     if(!src) return '';
@@ -120,8 +125,17 @@
       t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
       t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       t = t.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-      t = t.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" style="max-width:100%;border-radius:6px;margin:6px 0;display:block;">');
-      t = t.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      // Text is already HTML-escaped (esc), but quotes aren't, so anything that goes inside an
+      // attribute gets them escaped too, and only http(s), site-relative (/...) and in-page (#...)
+      // addresses are allowed. Anything else (javascript:, data:, ...) shows as plain text.
+      t = t.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (m, alt, src) => {
+        const url = safeUrl(src);
+        return url ? `<img src="${url}" alt="${quoteAttr(alt)}" loading="lazy" style="max-width:100%;border-radius:6px;margin:6px 0;display:block;">` : alt;
+      });
+      t = t.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, text, href) => {
+        const url = safeUrl(href);
+        return url ? `<a href="${url}" target="_blank" rel="noopener">${text}</a>` : text;
+      });
       return t;
     }
     function emitCodeBlock(){
