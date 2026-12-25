@@ -6,8 +6,9 @@
 #      runs the database backup script, pulls the new main, installs
 #      packages only if package.json or package-lock.json changed, and
 #      restarts the app with pm2.
-#   3. From GitHub: checks that the home page loads (and the sitemap, once
-#      that change is merged).
+#   3. Still on the server: checks that the home page loads through Nginx
+#      (and the sitemap, once that change is merged). The check runs on the
+#      server because the site turns away requests from GitHub's machines.
 #
 # Repo secrets it needs (Settings > Secrets and variables > Actions):
 #   DEPLOY_KEY          private SSH key whose public half is in the server's ~/.ssh/authorized_keys
@@ -36,7 +37,7 @@ permissions:
   contents: read
 
 env:
-  SITE_URL: https://runbookit.wiki
+  SITE_HOST: runbookit.wiki
   PM2_NAME: runbookit
   NODE_BIN: /home/zack/.nvm/versions/node/v20.20.2/bin # nvm's node/pm2 aren't on PATH over plain SSH
 
@@ -81,9 +82,9 @@ jobs:
           # Everything between the EOS markers runs on the server, as DEPLOY_USER.
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
               -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" \
-              bash -s -- "$DEPLOY_PATH" "$NODE_BIN" "$PM2_NAME" <<'EOS'
+              bash -s -- "$DEPLOY_PATH" "$NODE_BIN" "$PM2_NAME" "$SITE_HOST" <<'EOS'
           set -euo pipefail
-          APP_DIR="$1"; NODE_BIN="$2"; PM2_NAME="$3"
+          APP_DIR="$1"; NODE_BIN="$2"; PM2_NAME="$3"; SITE_HOST="$4"
           export PATH="$NODE_BIN:$PATH"
           cd "$APP_DIR"
 
@@ -138,32 +139,38 @@ jobs:
             exit 1
           fi
           pm2 save >/dev/null
-          echo "Rollback, if ever needed: cd $APP_DIR && git reset --hard $OLD && pm2 restart $PM2_NAME"
-          EOS
 
-      - name: Check the live site
-        run: |
-          set -euo pipefail
-          # Home page must answer 200 (retries while the app warms up).
+          # 6. Check the site the way a visitor would, through Nginx and https,
+          #    but from the server itself (--resolve points the name at this
+          #    machine), so nothing outside can block the check.
+          fetch() {
+            curl -s --max-time 15 -A "runbookit-deploy-check" \
+              --resolve "$SITE_HOST:443:127.0.0.1" "https://$SITE_HOST$1" "${@:2}"
+          }
           code=000
           for _ in 1 2 3 4 5 6; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$SITE_URL/") || code=000
+            code=$(fetch / -o /dev/null -w '%{http_code}') || code=000
             [ "$code" = "200" ] && break
             echo "Home page answered $code, retrying..."; sleep 5
           done
           if [ "$code" != "200" ]; then
-            echo "::error::$SITE_URL/ answered $code after the deploy"; exit 1
+            echo "::error::https://$SITE_HOST/ answered $code after the deploy"
+            echo "To roll back on the server: cd $APP_DIR && git reset --hard $OLD && pm2 restart $PM2_NAME"
+            exit 1
           fi
           echo "Home page: 200"
 
-          # Sitemap only exists once the seo-article-addresses change is on main,
-          # so a missing one is a warning, not a failure.
-          body=$(curl -s --max-time 15 "$SITE_URL/sitemap.xml" || true)
+          # The sitemap only exists once the seo-article-addresses change is on
+          # main, so a missing one is a warning, not a failure.
+          body=$(fetch /sitemap.xml) || body=""
           if grep -q '<urlset' <<<"$body"; then
             echo "Sitemap: OK ($(grep -o '<loc>' <<<"$body" | wc -l) addresses)"
           else
-            echo "::warning::$SITE_URL/sitemap.xml isn't a sitemap yet (fine until that change is merged)"
+            echo "::warning::https://$SITE_HOST/sitemap.xml isn't a sitemap yet (fine until that change is merged)"
           fi
+
+          echo "Rollback, if ever needed: cd $APP_DIR && git reset --hard $OLD && pm2 restart $PM2_NAME"
+          EOS
 
       - name: Remove the key from the runner
         if: always()

@@ -16,8 +16,10 @@ repo's **Actions** tab, and re-run the latest deploy there with **Run workflow**
      GitHub doesn't, it stops instead of discarding them.
    - `npm ci --omit=dev` runs only if `package.json` or `package-lock.json` changed.
    - `pm2 restart runbookit`, then a check that pm2 reports it `online`.
-3. From GitHub, it checks that https://runbookit.wiki/ answers 200. It also checks
-   `/sitemap.xml`; until the sitemap change is merged that's only a warning.
+3. Still on the server, it loads https://runbookit.wiki/ through Nginx and checks for a 200.
+   It also checks `/sitemap.xml`; until the sitemap change is merged that's only a warning.
+   (The check runs on the server because the site answers 403 to requests from GitHub's
+   machines.)
 
 ## How to tell if it worked
 
