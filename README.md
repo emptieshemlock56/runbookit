@@ -138,6 +138,8 @@ console.log('done');
 
 ## Deploying it for real
 
+The live site (runbookit.wiki) deploys itself: every merge to `main` runs `.github/workflows/deploy.yml`, which updates the server and restarts the app. See [docs/DEPLOY.md](docs/DEPLOY.md). The options below are for setting up a new server.
+
 ### Option A: Railway or Render (easiest)
 
 1. Push this folder to a GitHub repo.

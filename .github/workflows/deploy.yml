@@ -1,0 +1,170 @@
+# Deploys runbookit.wiki whenever main changes.
+#
+# What it does, in order:
+#   1. Connects to the Lightsail server over SSH with the DEPLOY_KEY secret.
+#   2. On the server: stops if anyone edited tracked files there by hand,
+#      runs the database backup script, pulls the new main, installs
+#      packages only if package.json or package-lock.json changed, and
+#      restarts the app with pm2.
+#   3. From GitHub: checks that the home page loads (and the sitemap, once
+#      that change is merged).
+#
+# Repo secrets it needs (Settings > Secrets and variables > Actions):
+#   DEPLOY_KEY          private SSH key whose public half is in the server's ~/.ssh/authorized_keys
+#   DEPLOY_HOST         the server's address (IP or hostname)
+#   DEPLOY_USER         the Linux user that runs the app (zack)
+#   DEPLOY_PATH         where the app lives on the server (/home/zack/runbookit)
+#   DEPLOY_KNOWN_HOSTS  optional but recommended: output of `ssh-keyscan -t ed25519 <host>`
+#                       run once from a machine you trust. Without it, the server's
+#                       key is trusted on first contact each run.
+#
+# See docs/DEPLOY.md for the plain-English version.
+
+name: Deploy to runbookit.wiki
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+# Never run two deploys at once; a newer push waits for the one in progress.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SITE_URL: https://runbookit.wiki
+  PM2_NAME: runbookit
+  NODE_BIN: /home/zack/.nvm/versions/node/v20.20.2/bin # nvm's node/pm2 aren't on PATH over plain SSH
+
+jobs:
+  deploy:
+    # Only deploy main, even if someone presses "Run workflow" on another branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for v in DEPLOY_KEY DEPLOY_HOST; do
+            if [ -z "${!v}" ]; then echo "::error::Repo secret $v is missing"; exit 1; fi
+          done
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS is not set, so the server's SSH key is trusted on first contact. See docs/DEPLOY.md."
+            ssh-keyscan -T 15 "$DEPLOY_HOST" > ~/.ssh/known_hosts 2>/dev/null
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Update the server and restart the app
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          for v in DEPLOY_USER DEPLOY_PATH; do
+            if [ -z "${!v}" ]; then echo "::error::Repo secret $v is missing"; exit 1; fi
+          done
+          # Everything between the EOS markers runs on the server, as DEPLOY_USER.
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+              -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" \
+              bash -s -- "$DEPLOY_PATH" "$NODE_BIN" "$PM2_NAME" <<'EOS'
+          set -euo pipefail
+          APP_DIR="$1"; NODE_BIN="$2"; PM2_NAME="$3"
+          export PATH="$NODE_BIN:$PATH"
+          cd "$APP_DIR"
+
+          # 1. Refuse to deploy over hand edits to tracked files. (Untracked
+          #    files like .env and .env.bak are fine and are never touched.)
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "::error::Tracked files were changed on the server. Deploy stopped so nothing is lost:"
+            git status --short --untracked-files=no
+            exit 1
+          fi
+
+          OLD=$(git rev-parse HEAD)
+          echo "Server was on $(git log -1 --format='%h %s')"
+
+          # 2. Back up the database before anything changes.
+          if [ -x "$HOME/backup-runbookit.sh" ]; then
+            echo "Running backup..."
+            "$HOME/backup-runbookit.sh"
+          else
+            echo "::warning::$HOME/backup-runbookit.sh not found or not executable; skipping backup"
+          fi
+
+          # 3. Get the new code. --ff-only refuses to throw away commits that
+          #    exist only on the server.
+          git fetch --prune origin
+          git checkout --quiet main
+          git merge --ff-only origin/main
+          NEW=$(git rev-parse HEAD)
+          echo "Server now on $(git log -1 --format='%h %s')"
+
+          # 4. Install packages only when the package list changed.
+          if [ "$OLD" != "$NEW" ] && ! git diff --quiet "$OLD" "$NEW" -- package.json package-lock.json; then
+            echo "Package list changed; running npm ci..."
+            npm ci --omit=dev
+          else
+            echo "Package list unchanged; skipping npm install"
+          fi
+
+          # 5. Restart and make sure pm2 says it's up.
+          pm2 restart "$PM2_NAME"
+          sleep 5
+          STATUS=$(pm2 jlist | node -e '
+            let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
+              const p=JSON.parse(s).find(x=>x.name===process.argv[1]);
+              console.log(p ? p.pm2_env.status : "missing");
+            });' "$PM2_NAME")
+          echo "pm2 status: $STATUS"
+          if [ "$STATUS" != "online" ]; then
+            echo "::error::App is not online after restart. Last log lines:"
+            pm2 logs "$PM2_NAME" --lines 30 --nostream || true
+            echo "To roll back on the server: cd $APP_DIR && git reset --hard $OLD && pm2 restart $PM2_NAME"
+            exit 1
+          fi
+          pm2 save >/dev/null
+          echo "Rollback, if ever needed: cd $APP_DIR && git reset --hard $OLD && pm2 restart $PM2_NAME"
+          EOS
+
+      - name: Check the live site
+        run: |
+          set -euo pipefail
+          # Home page must answer 200 (retries while the app warms up).
+          code=000
+          for _ in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$SITE_URL/") || code=000
+            [ "$code" = "200" ] && break
+            echo "Home page answered $code, retrying..."; sleep 5
+          done
+          if [ "$code" != "200" ]; then
+            echo "::error::$SITE_URL/ answered $code after the deploy"; exit 1
+          fi
+          echo "Home page: 200"
+
+          # Sitemap only exists once the seo-article-addresses change is on main,
+          # so a missing one is a warning, not a failure.
+          body=$(curl -s --max-time 15 "$SITE_URL/sitemap.xml" || true)
+          if grep -q '<urlset' <<<"$body"; then
+            echo "Sitemap: OK ($(grep -o '<loc>' <<<"$body" | wc -l) addresses)"
+          else
+            echo "::warning::$SITE_URL/sitemap.xml isn't a sitemap yet (fine until that change is merged)"
+          fi
+
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
