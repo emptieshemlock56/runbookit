@@ -181,6 +181,47 @@
   }
   function slugify(s){ return String(s).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''); }
 
+  // ---------- addresses ----------
+  // Each article has its own address, /runbook/<slug>, which the server also renders for
+  // search engines. The address bar follows the article being viewed; every other view
+  // lives at "/". Old links of the form /#article/<slug> are switched to the new address.
+  const HOME_TITLE = 'runbookIT.wiki \u2014 community IT runbooks';
+  const articlePath = slug => '/runbook/' + encodeURIComponent(slug);
+  function slugFromPath(pathname){
+    const m = /^\/runbook\/([^\/]+)\/?$/.exec(pathname);
+    if(!m) return null;
+    try{ return decodeURIComponent(m[1]); }catch(e){ return null; }
+  }
+  function legacyHashSlug(){
+    const m = /^#article\/(.+)$/.exec(location.hash);
+    if(!m) return null;
+    try{ return decodeURIComponent(m[1]); }catch(e){ return null; }
+  }
+  function pathForView(){
+    const v = STATE.view;
+    if(v.name==='article' && v.slug) return articlePath(v.slug);
+    if(v.name==='edit' && STATE.article) return articlePath(STATE.article.slug);
+    return '/';
+  }
+  // Called after every render: adds a history entry only when the address actually changes,
+  // so re-renders, in-page heading links (#...) and the back button don't stack up entries.
+  function syncAddress(){
+    const want = pathForView();
+    if(location.pathname !== want) history.pushState(null, '', want);
+    const a = STATE.article;
+    document.title = (STATE.view.name==='article' && a && a.slug===STATE.view.slug)
+      ? `${a.title} | runbookIT.wiki` : HOME_TITLE;
+  }
+  window.addEventListener('popstate', ()=>{
+    if(!STATE.booted) return;
+    const slug = slugFromPath(location.pathname);
+    if(slug){
+      if(!(STATE.view.name==='article' && STATE.view.slug===slug)) openArticle(slug);
+    }else if(STATE.view.name==='article' || STATE.view.name==='edit'){
+      goHome();
+    }
+  });
+
   // ---------- data ops ----------
   async function loadIndex(){
     const data = await withTimeout(api('GET','/articles'), 10000);
@@ -1913,6 +1954,7 @@ What is this article about, and who's it for?
       </div>
       ${renderAuthModal()}
     `;
+    syncAddress();
     setTimeout(()=>mountTurnstileIfNeeded(0), 0);
   }
   // Explicit Turnstile rendering: since the whole app re-renders by replacing innerHTML,
@@ -1987,7 +2029,11 @@ What is this article about, and who's it for?
       const me = await api('GET','/auth/me');
       STATE.user = me.user || null;
       STATE.booted = true;
-      render();
+      const legacySlug = legacyHashSlug();
+      if(legacySlug) history.replaceState(null, '', articlePath(legacySlug));
+      const startSlug = slugFromPath(location.pathname);
+      if(startSlug) openArticle(startSlug);
+      else render();
       if(STATE.user && STATE.user.isAdmin){ refreshPendingCount(); refreshReportCount(); }
       if(STATE.user) loadNotifications();
     }catch(e){
