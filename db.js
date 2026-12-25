@@ -256,8 +256,15 @@ function ensureAdminExists() {
 }
 ensureAdminExists();
 
+// Slugs are cut to 60 characters at a word boundary (so "...-configuration" doesn't become
+// "...-configur"). Only new articles get new slugs; existing addresses never change.
 function slugify(title) {
-  return title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 60) || 'article';
+  let s = title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  if (s.length > 60) {
+    const cut = s.lastIndexOf('-', 60);
+    s = (cut >= 30 ? s.slice(0, cut) : s.slice(0, 60)).replace(/-+$/, '');
+  }
+  return s || 'article';
 }
 
 function normalizeTags(input) {

@@ -97,4 +97,16 @@ function plainSummary(body, max = 155) {
   return (cut > max * 0.6 ? t.slice(0, cut) : t).replace(/[\s,.;:-]+$/, '') + '...';
 }
 
-module.exports = { mdToHtml, plainSummary, esc };
+// Address of the first picture in an article (markdown ![alt](address)), for share
+// previews. Same rules as the renderer: only http(s) and site-relative addresses.
+function firstImage(body) {
+  const re = /!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g;
+  let m;
+  while ((m = re.exec(String(body || '')))) {
+    const url = safeUrl(m[1]);
+    if (url && !url.startsWith('#')) return url;
+  }
+  return null;
+}
+
+module.exports = { mdToHtml, plainSummary, esc, firstImage };

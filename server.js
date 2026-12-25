@@ -88,39 +88,18 @@ app.use('/api', uploadRoutes);
 app.use('/api', notificationRoutes);
 app.use('/api', publishRoutes);
 
-// RSS feed of the most recently updated articles - plain XML, no auth, standard RSS reader path.
-app.get('/rss.xml', (req, res) => {
-  const rows = db.prepare('SELECT * FROM articles ORDER BY updated_at DESC LIMIT 30').all();
-  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const host = req.protocol + '://' + req.get('host');
-  const items = rows.map(a => `
-    <item>
-      <title>${esc(a.title)}</title>
-      <link>${host}/#article/${esc(a.slug)}</link>
-      <guid isPermaLink="false">${esc(a.slug)}</guid>
-      <pubDate>${new Date(a.updated_at).toUTCString()}</pubDate>
-      <description>${esc(a.body.replace(/[#>*`]/g, '').trim().slice(0, 300))}</description>
-    </item>`).join('');
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel>
-  <title>runbookIT.wiki</title>
-  <link>${host}</link>
-  <description>Community-written IT how-tos, most recently updated first.</description>
-  ${items}
-</channel></rss>`;
-  res.type('application/rss+xml').send(xml);
-});
-
 // Unknown API paths get a JSON 404 instead of falling through to the page routes.
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
-// Home page, /runbook/:slug article pages, robots.txt and sitemap.xml. Mounted before the
-// static files so "/" and "/index.html" get the canonical home page, not the raw file.
+// Home page, /runbook/:slug article pages, robots.txt, sitemap.xml, rss.xml, and app.js /
+// styles.css / favicon (cached and gzipped, see routes/pages.js). Mounted before the static
+// files so "/" and "/index.html" get the canonical home page, not the raw file.
 app.use(pageRoutes);
 
+// Anything else in public/ (nothing today). Browsers may keep a copy but must check it first.
 app.use(express.static(path.join(__dirname, 'public'), {
   index: false,
-  setHeaders: (res) => res.set('Cache-Control', 'no-store'),
+  setHeaders: (res) => res.set('Cache-Control', 'no-cache'),
 }));
 
 // Anything else is a real 404 (not the home page with a 200), so search engines don't

@@ -222,6 +222,25 @@
     }
   });
 
+  // Article cards and links are real <a href="/runbook/..."> links, so search engines can
+  // follow them and people can open them in a new tab. A plain click stays in the app;
+  // ctrl/cmd/shift/middle clicks are left to the browser.
+  function plainClick(ev){
+    return !ev || !(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (ev.button && ev.button !== 0));
+  }
+  function navArticle(ev, slug){
+    if(!plainClick(ev)) return true;
+    if(ev) ev.preventDefault();
+    openArticle(slug);
+    return false;
+  }
+  function navHome(ev){
+    if(!plainClick(ev)) return true;
+    if(ev) ev.preventDefault();
+    goHome();
+    return false;
+  }
+
   // ---------- data ops ----------
   async function loadIndex(){
     const data = await withTimeout(api('GET','/articles'), 10000);
@@ -1115,9 +1134,9 @@
   }
   function renderNav(){
     return `<div class="hs-nav">
-      <div class="hs-brand" onclick="HS.goHome()">
+      <a class="hs-brand" href="/" onclick="return HS.navHome(event)">
         <span class="p1">runbook</span><span class="p2">IT</span><span class="p3">.wiki</span>
-      </div>
+      </a>
       <div class="hs-nav-actions">
         <input class="hs-search" type="text" placeholder="Search ${STATE.index.length} how-tos" value="${escAttr(STATE.search)}" oninput="HS.onSearch(this.value)" />
         ${STATE.user ? `<button class="ghost" onclick="HS.goBookmarks()">Bookmarks</button>` : ''}
@@ -1200,10 +1219,10 @@
       ${STATE.search.trim() && STATE.searchLoading ? `<div class="hs-empty">Searching...</div>` :
         list.length===0 ? `<div class="hs-empty">${filtering ? `No articles have all of those tags${STATE.category ? ' in this category' : ''}. <a href="#" onclick="HS.clearTagFilters();return false;">Clear the tag filter</a>` : (STATE.search.trim() ? "No articles matched that search." : "Nothing here yet. Be the first to add an article in this category.")}</div>` :
         list.map((a,i)=>`<div class="hs-card">
-          <div onclick="HS.openArticle('${a.slug}')" style="cursor:pointer;">
+          <a class="hs-card-link" href="${articlePath(a.slug)}" onclick="return HS.navArticle(event,'${a.slug}')">
             <p class="hs-card-title">${escAttr(a.title)}</p>
             <p class="hs-card-excerpt">${escAttr(a.excerpt)}</p>
-          </div>
+          </a>
           <div class="hs-card-meta">
             <span class="hs-tag">${catLabel(a.category)}</span>
             ${a.locked ? `<span class="hs-tag locked">locked</span>` : ''}
@@ -1235,7 +1254,7 @@
     }
     const articleContributors = new Set((a.revisions||[]).map(r=>r.editor.replace(/ \(restored\)$/,''))).size || 1;
     return `<div class="hs-main">
-      <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / ${catLabel(a.category)}</div>
+      <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / ${catLabel(a.category)}</div>
       <div class="hs-article-head">
         <h1>${escAttr(a.title)} ${a.locked ? '<span class="hs-tag locked">locked</span>' : ''}</h1>
         <div class="hs-trustbar">
@@ -1271,7 +1290,7 @@
     if(!rel.length) return '';
     return `<div class="hs-related"><h4>Related how-tos</h4>
       ${rel.map(r=>`<div class="hs-related-row">
-        <a href="#" onclick="HS.openArticle('${r.slug}');return false;">${escAttr(r.title)}</a>
+        <a href="${articlePath(r.slug)}" onclick="return HS.navArticle(event,'${r.slug}')">${escAttr(r.title)}</a>
         <span>${timeAgo(r.updatedAt)}</span>
       </div>`).join('')}
     </div>`;
@@ -1425,7 +1444,7 @@
   function renderEditor(isNew){
     const d = STATE.editDraft;
     return `<div class="hs-main">
-      <div class="hs-breadcrumb">${isNew ? 'New article' : `<a href="#" onclick="HS.openArticle('${STATE.article.slug}');return false;">back to article</a>`}</div>
+      <div class="hs-breadcrumb">${isNew ? 'New article' : `<a href="${articlePath(STATE.article.slug)}" onclick="return HS.navArticle(event,'${STATE.article.slug}')">back to article</a>`}</div>
       <h2 style="margin-top:0;">${isNew ? 'Write a new article' : 'Edit article'}</h2>
       ${(STATE.user && !STATE.user.isTrusted) ? `<div class="hs-hint" style="margin-bottom:12px;">This is one of your first contributions, so it'll be held for a quick admin review before it goes live. After that, your edits publish immediately.</div>` : ''}
       <div class="hs-editor-grid">
@@ -1530,7 +1549,7 @@ What is this article about, and who's it for?
     }).join('');
 
     return `<div class="hs-main">
-      <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Admin</div>
+      <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Admin</div>
       <div class="hs-list-head"><h2>Manage users</h2><div style="display:flex;gap:8px;"><button class="ghost" onclick="HS.toggleCreateUserForm()">${STATE.showCreateUserForm?'Cancel':'+ Create user'}</button><button class="ghost" onclick="HS.goBackupSettings()">Backup settings</button></div></div>
       ${STATE.showCreateUserForm ? `
         <div class="hs-related" style="margin-top:0;">
@@ -1608,7 +1627,7 @@ What is this article about, and who's it for?
     }
 
     return `<div class="hs-main" style="max-width:480px;">
-      <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Account</div>
+      <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Account</div>
       <div class="hs-list-head"><h2>${escAttr(u.username)}</h2></div>
       ${banner}
       <div class="hs-related" style="margin-top:0;">
@@ -1683,7 +1702,7 @@ What is this article about, and who's it for?
     }
     if(!STATE.pendingList.length){
       return `<div class="hs-main">
-        <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Review queue</div>
+        <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Review queue</div>
         <div class="hs-list-head"><h2>Review queue</h2></div>
         <div class="hs-empty">Nothing waiting on review right now.</div>
       </div>`;
@@ -1694,7 +1713,7 @@ What is this article about, and who's it for?
         <span class="hs-tag">${catLabel(p.category)}</span>
         <span>by ${escAttr(p.author)}</span>
         <span>submitted ${timeAgo(p.createdAt)}</span>
-        ${p.type==='edit' ? `<a href="#" onclick="HS.openArticle('${p.articleSlug}');return false;">view current live version</a>` : ''}
+        ${p.type==='edit' ? `<a href="${articlePath(p.articleSlug)}" onclick="return HS.navArticle(event,'${p.articleSlug}')">view current live version</a>` : ''}
       </div>
       <div class="hs-body" style="border:1px solid var(--border);border-radius:6px;padding:12px 14px;background:var(--panel-2);max-height:320px;overflow-y:auto;">${mdToHtml(p.body)}</div>
       <div class="hs-editor-actions" style="margin-top:12px;">
@@ -1703,7 +1722,7 @@ What is this article about, and who's it for?
       </div>
     </div>`).join('');
     return `<div class="hs-main">
-      <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Review queue</div>
+      <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Review queue</div>
       <div class="hs-list-head"><h2>Review queue</h2></div>
       <div class="hs-hint" style="margin-bottom:14px;">${STATE.pendingList.length} submission${STATE.pendingList.length===1?'':'s'} from new accounts, held for review. Approving publishes it immediately and trusts that account for future contributions.</div>
       ${items}
@@ -1727,21 +1746,21 @@ What is this article about, and who's it for?
     if(!STATE.profileData) return `<div class="hs-main"><div class="hs-empty">Loading...</div></div>`;
     const p = STATE.profileData;
     return `<div class="hs-main">
-      <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Profile</div>
+      <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Profile</div>
       <div class="hs-list-head"><h2>${escAttr(p.username)}${p.isAdmin?`<span class="hs-admin-badge" style="margin-left:8px;">admin</span>`:''}</h2></div>
       <div class="hs-hint" style="margin-bottom:16px;">Joined ${new Date(p.joinedAt).toLocaleDateString()} - ${p.articles.length} article${p.articles.length===1?'':'s'} created, ${p.editsMade} edit${p.editsMade===1?'':'s'} made, ${p.commentsPosted} comment${p.commentsPosted===1?'':'s'} posted.</div>
       ${p.articles.length ? `<h4 style="font-size:13px;color:var(--text-dim);">Articles created</h4>
-        ${p.articles.map(a=>`<div class="hs-card" onclick="HS.openArticle('${a.slug}')">
+        ${p.articles.map(a=>`<a class="hs-card hs-card-link" href="${articlePath(a.slug)}" onclick="return HS.navArticle(event,'${a.slug}')">
           <p class="hs-card-title">${escAttr(a.title)}</p>
           <div class="hs-card-meta"><span>updated ${timeAgo(a.updatedAt)}</span></div>
-        </div>`).join('')}` : `<div class="hs-empty">No articles created yet.</div>`}
+        </a>`).join('')}` : `<div class="hs-empty">No articles created yet.</div>`}
     </div>`;
   }
   function renderLeaderboard(){
     if(!STATE.leaderboard) return `<div class="hs-main"><div class="hs-empty">Loading...</div></div>`;
     if(!STATE.leaderboard.length) return `<div class="hs-main"><div class="hs-empty">No contributions yet - be the first.</div></div>`;
     return `<div class="hs-main">
-      <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Leaderboard</div>
+      <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Leaderboard</div>
       <div class="hs-list-head"><h2>Top contributors</h2></div>
       ${STATE.leaderboard.map((u,i)=>`<div class="hs-card" onclick="HS.openProfile('${escAttr(u.username)}')" style="display:flex;align-items:center;justify-content:space-between;">
         <div><span class="mono" style="color:var(--text-faint);margin-right:10px;">#${i+1}</span><b>${escAttr(u.username)}</b></div>
@@ -1757,11 +1776,11 @@ What is this article about, and who's it for?
     </div>`;
     return `<div class="hs-main">
       <div class="hs-list-head"><h2>My Bookmarks</h2></div>
-      ${STATE.bookmarksList.map(a=>`<div class="hs-card" onclick="HS.openArticle('${a.slug}')">
+      ${STATE.bookmarksList.map(a=>`<a class="hs-card hs-card-link" href="${articlePath(a.slug)}" onclick="return HS.navArticle(event,'${a.slug}')">
         <p class="hs-card-title">${escAttr(a.title)}</p>
         <p class="hs-card-excerpt">${escAttr(a.excerpt)}</p>
         <div class="hs-card-meta"><span class="hs-tag">${catLabel(a.category)}</span><span>updated ${timeAgo(a.updatedAt)}</span></div>
-      </div>`).join('')}
+      </a>`).join('')}
     </div>`;
   }
   function renderReportsQueue(){
@@ -1774,7 +1793,7 @@ What is this article about, and who's it for?
     if(!STATE.reportsList) return `<div class="hs-main"><div class="hs-empty">Loading...</div></div>`;
     if(!STATE.reportsList.length){
       return `<div class="hs-main">
-        <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Reports</div>
+        <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Reports</div>
         <div class="hs-list-head"><h2>Reports</h2></div>
         <div class="hs-empty">Nothing reported right now.</div>
       </div>`;
@@ -1783,11 +1802,11 @@ What is this article about, and who's it for?
       let targetHtml;
       if(r.targetType==='article'){
         targetHtml = r.target
-          ? `<a href="#" onclick="HS.openArticle('${r.target.slug}');return false;">${escAttr(r.target.title)}</a>`
+          ? `<a href="${articlePath(r.target.slug)}" onclick="return HS.navArticle(event,'${r.target.slug}')">${escAttr(r.target.title)}</a>`
           : `<span class="hs-hint">(article no longer exists)</span>`;
       }else{
         targetHtml = r.target
-          ? `Comment by <b>${escAttr(r.target.author)}</b> on <a href="#" onclick="HS.openArticle('${r.target.articleSlug}');return false;">${escAttr(r.target.articleTitle||'an article')}</a>: <span class="hs-comment-body" style="display:block;margin-top:6px;">${escAttr(r.target.body)}</span>`
+          ? `Comment by <b>${escAttr(r.target.author)}</b> on <a href="${articlePath(r.target.articleSlug)}" onclick="return HS.navArticle(event,'${r.target.articleSlug}')">${escAttr(r.target.articleTitle||'an article')}</a>: <span class="hs-comment-body" style="display:block;margin-top:6px;">${escAttr(r.target.body)}</span>`
           : `<span class="hs-hint">(comment no longer exists)</span>`;
       }
       return `<div class="hs-card" style="cursor:default;">
@@ -1805,7 +1824,7 @@ What is this article about, and who's it for?
       </div>`;
     }).join('');
     return `<div class="hs-main">
-      <div class="hs-breadcrumb"><a href="#" onclick="HS.goHome();return false;">all articles</a> / Reports</div>
+      <div class="hs-breadcrumb"><a href="/" onclick="return HS.navHome(event)">all articles</a> / Reports</div>
       <div class="hs-list-head"><h2>Reports</h2></div>
       <div class="hs-hint" style="margin-bottom:14px;">${STATE.reportsList.length} open report${STATE.reportsList.length===1?'':'s'}. Dismissing just clears the report - use the existing lock/ban/delete tools separately if action is needed.</div>
       ${items}
@@ -1960,6 +1979,18 @@ What is this article about, and who's it for?
   // Explicit Turnstile rendering: since the whole app re-renders by replacing innerHTML,
   // the container (if present) is always freshly empty right after a render - so this
   // naturally handles "render once" correctly with no extra state tracking needed.
+  // The Turnstile script is only fetched the first time the sign-up form needs it, so other
+  // pages don't pay for it. Once loaded it stays loaded.
+  let turnstileScript = null;
+  function loadTurnstile(){
+    if(window.turnstile || turnstileScript) return;
+    turnstileScript = document.createElement('script');
+    turnstileScript.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    turnstileScript.async = true;
+    turnstileScript.onload = ()=>mountTurnstileIfNeeded(0);
+    turnstileScript.onerror = ()=>{ turnstileScript = null; };
+    document.head.appendChild(turnstileScript);
+  }
   function mountTurnstileIfNeeded(attempt){
     const container = document.getElementById('hs-turnstile-container');
     if(!container || container.childElementCount > 0) return;
@@ -1968,13 +1999,14 @@ What is this article about, and who's it for?
         sitekey: STATE.turnstileSiteKey,
         callback: function(token){ STATE.turnstileToken = token; },
       });
-    }else if(attempt < 15){
-      setTimeout(()=>mountTurnstileIfNeeded(attempt+1), 200);
+    }else{
+      loadTurnstile();
+      if(attempt < 50) setTimeout(()=>mountTurnstileIfNeeded(attempt+1), 200);
     }
   }
 
   window.HS = {
-    goHome, goNew, goEdit, openArticle,
+    goHome, goNew, goEdit, openArticle, navArticle, navHome,
     setCategory(id){ STATE.category=id; STATE.search=''; STATE.searchResults=null; STATE.view={name:'home'}; render(); },
     setTagFilter(tag){ STATE.tagFilters=tag ? [tag] : []; STATE.category=null; STATE.search=''; STATE.searchResults=null; STATE.view={name:'home'}; render(); },
     toggleTagFilter(tag){
