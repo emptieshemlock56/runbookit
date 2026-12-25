@@ -15,6 +15,7 @@ const publicRoutes = require('./routes/public');
 const uploadRoutes = require('./routes/uploads');
 const notificationRoutes = require('./routes/notifications');
 const publishRoutes = require('./routes/publish');
+const { router: pageRoutes, sendNotFound } = require('./routes/pages');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -110,13 +111,21 @@ app.get('/rss.xml', (req, res) => {
   res.type('application/rss+xml').send(xml);
 });
 
+// Unknown API paths get a JSON 404 instead of falling through to the page routes.
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
+
+// Home page, /runbook/:slug article pages, robots.txt and sitemap.xml. Mounted before the
+// static files so "/" and "/index.html" get the canonical home page, not the raw file.
+app.use(pageRoutes);
+
 app.use(express.static(path.join(__dirname, 'public'), {
+  index: false,
   setHeaders: (res) => res.set('Cache-Control', 'no-store'),
 }));
 
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+// Anything else is a real 404 (not the home page with a 200), so search engines don't
+// index made-up addresses as copies of the home page.
+app.use(sendNotFound);
 
 app.use((err, req, res, next) => {
   console.error(err);
